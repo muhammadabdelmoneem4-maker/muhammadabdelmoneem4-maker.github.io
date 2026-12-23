@@ -65,12 +65,15 @@ button:focus-visible,input:focus-visible,label:focus-within{outline:4px solid va
 .pick[aria-pressed=true]{background:#fff;transform:translateY(-4px);box-shadow:0 0 0 4px var(--brand2),0 16px 28px -10px var(--glow)}
 .pick[aria-pressed=true]::after{content:"✓";position:absolute;right:10px;top:10px;width:32px;height:32px;border-radius:50%;background:var(--brand2);color:#fff;font-size:20px;line-height:32px}
 /* verses */
-.ayah{display:flex;align-items:center;gap:12px;width:100%;background:#fff;color:var(--ink);border:0;border-radius:26px;padding:5px 18px 5px 10px;margin:0 0 11px;box-shadow:0 10px 22px -12px rgba(10,16,50,.55);transition:transform .4s cubic-bezier(.3,1.5,.5,1),box-shadow .4s}
+.ayah{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;width:100%;background:#fff;color:var(--ink);border:0;border-radius:26px;padding:5px 18px 5px 10px;margin:0 0 11px;box-shadow:0 10px 22px -12px rgba(10,16,50,.55);transition:transform .4s cubic-bezier(.3,1.5,.5,1),box-shadow .4s}
 .ayah .t{flex:1;text-align:right;font-size:clamp(26px,7.2vw,33px);line-height:2}
 .num{position:relative;flex:none;width:46px;height:46px;border-radius:17px;display:grid;place-items:center;background:var(--soft);font:600 20px Fredoka,sans-serif;color:var(--brand);transition:background-color .3s,color .3s}
 .ayah.now{transform:scale(1.045);box-shadow:0 0 0 5px var(--gold),0 0 46px 6px rgba(255,197,61,.6),0 22px 34px -12px rgba(10,16,50,.6)}
 .eq{display:none;gap:3px;align-items:center;height:22px}.eq i{width:5px;height:100%;border-radius:4px;background:#fff;animation:eq .8s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.2s}.eq i:nth-child(3){animation-delay:.4s}
 .ayah.now .num{background:var(--brand2);color:#fff}.ayah.now .num b{display:none}.ayah.now .eq{display:flex}
+.ayah.turn{box-shadow:0 0 0 5px var(--good),0 0 46px 6px rgba(46,214,150,.55),0 22px 34px -12px rgba(10,16,50,.6)}
+.ayah.turn .num{background:var(--good)}.ayah.turn .eq{display:none}.ayah.turn .num::after{content:"🎤";font-size:22px}
+.tline{position:absolute;left:0;bottom:0;height:7px;width:100%;background:var(--good)}
 #round{padding-bottom:0;display:flex;flex-direction:column}#cards{flex:1}
 #bar{position:sticky;bottom:0;z-index:15;margin:6px -18px 0;padding:0}
 #bar>div{display:flex;align-items:center;gap:14px;background:#fff;border-radius:34px 34px 0 0;padding:16px 18px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -6px 40px -6px rgba(10,16,50,.55)}
@@ -210,7 +213,8 @@ const CONFIG={
    15
   ]
  ],
- "rate": 1.3,
+ "rate": 1,
+ "turn": 1.15,
  "gameSeconds": 30,
  "skin": "cloud",
  "brand": "#C2364F",
@@ -328,7 +332,7 @@ function playAyah(n){
   });
 }
 function light(n){all('.ayah').forEach(c=>{const on=+c.dataset.n===n;c.classList.toggle('now',on);if(on)c.scrollIntoView({behavior:'smooth',block:'center'})})}
-async function recite(list,run){
+async function recite(list,run,turn){
   let fails=0;
   for(let i=0;i<list.length;i++){
     light(list[i]);
@@ -337,6 +341,7 @@ async function recite(list,run){
     const r=await p;
     if(run!==S.run||r==='stopped')return 'stopped';
     if(r==='fail'){fails++;toast('Verse '+list[i]+' did not play. Moving to the next one');await sleep(1100)}
+    else if(turn){if(!await turn(list[i],el.duration||6,run))return 'stopped'}
     else await sleep(280);
     while(paused&&run===S.run)await sleep(150);
     if(run!==S.run)return 'stopped';
@@ -365,8 +370,20 @@ function popup({icon=BIGSTAR,title,text,trio,btns}){return new Promise(res=>{con
 let canTap=false;
 function cards(list){$('cards').innerHTML='';list.forEach(n=>{const b=document.createElement('button');b.className='ayah';b.dataset.n=n;b.innerHTML=`<span class="num"><b>${n}</b><span class="eq"><i></i><i></i><i></i></span></span><span class="t quran" lang="ar">${CONFIG.ayat[n]}</span>`;
   b.onclick=async()=>{if(!canTap)return;stopAudio();light(n);const r=await playAyah(n);if(r==='stopped')return;setReciting(false);light(-1);if(r==='fail')toast('Could not play this verse')};$('cards').append(b)});$('basmala').hidden=list[0]!==1;putFace($('buddy'))}
-async function listen(list,run){
-  for(;;){canTap=false;pauseBtn();const r=await recite(list,run);if(run!==S.run||r==='stopped')return false;if(r==='ok')return true;
+/* after each verse the child gets time to say it: a little longer than the sheikh took, or until the button is pressed */
+async function childTurn(n,secs,run){
+  const label=$('count').textContent,card=document.querySelector(`.ayah[data-n="${n}"]`),ms=secs*1000*CONFIG.turn+1500;
+  let left=ms,last=performance.now(),go=false;
+  $('count').textContent='Your turn! Say verse '+n;card.classList.add('turn');
+  const bar=document.createElement('span');bar.className='tline';card.append(bar);
+  acts([['I said it ✓','ok']]).then(()=>go=true);
+  while(!go&&left>0&&run===S.run){await sleep(60);const t=performance.now();if(!document.hidden)left-=t-last;last=t;bar.style.width=Math.max(0,left/ms*100)+'%'}
+  card.classList.remove('turn');bar.remove();
+  if(run!==S.run)return false;
+  $('count').textContent=label;pauseBtn();return true;
+}
+async function listen(list,run,turn){
+  for(;;){canTap=false;pauseBtn();const r=await recite(list,run,turn);if(run!==S.run||r==='stopped')return false;if(r==='ok')return true;
     $('count').textContent='We could not hear the recitation. Is the internet on?';
     const c=await acts([['Try again 🔊','again'],['I will read with my teacher','self','alt']]);if(run!==S.run)return false;if(c==='self')return true}
 }
@@ -378,7 +395,7 @@ async function round(r){
   const run=S.run,list=range(CONFIG.rounds[r]);
   show('round',r?'r2':'r1',r?'Round 2':'Round 1',r?3:1);cards(list);drawStars();
   while(S.stars[r]<3){
-    for(let k=1;k<=2;k++){$('count').textContent=`Sheikh's recitation: ${k} of 2`;if(!await listen(list,run))return;await sleep(500);if(run!==S.run)return}
+    for(let k=1;k<=2;k++){$('count').textContent=`Sheikh's recitation: ${k} of 2`;if(!await listen(list,run,childTurn))return;await sleep(500);if(run!==S.run)return}
     if(!await finishWait(run,'I repeated it well ⭐','Your turn! Recite the verses'))return;
     S.stars[r]++;drawStars(r);sfx('clap');const last=S.stars[r]===3;
     await popup({title:'Well done! Barak Allahu '+(S.kind==='girl'?'feeki!':'feek!'),text:'You earned a new star ⭐'+(last?'\nAll the stars of this round are yours!':''),btns:[[last?'Time to play 🎮':'Continue','ok']]});
