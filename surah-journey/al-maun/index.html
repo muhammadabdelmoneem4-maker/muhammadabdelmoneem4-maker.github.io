@@ -306,7 +306,12 @@ const SILENT=(()=>{const n=800,b=new Uint8Array(44+n).fill(128),v=new DataView(b
 const url=n=>CONFIG.audio+String(CONFIG.surah).padStart(3,'0')+String(n).padStart(3,'0')+'.mp3';
 let stopCur=null, paused=false;
 function stopAudio(){paused=false;if(stopCur)stopCur();setReciting(false)}
-function playAyah(n){
+async function playAyah(n){          /* a second try before giving up on a verse */
+  const t=performance.now(),r=await playOnce(n,'');
+  if(r!=='fail'||performance.now()-t>9000)return r;
+  const run=S.run;await sleep(700);return run===S.run?playOnce(n,'?again='+Date.now()):'stopped';
+}
+function playOnce(n,q){
   return new Promise(res=>{
     let done=false,timer;
     const end=r=>{if(done)return;done=true;clearTimeout(timer);el.onended=el.onerror=el.ontimeupdate=null;stopCur=null;res(r)};
@@ -318,7 +323,7 @@ function playAyah(n){
         else end('fail')})};
     stopCur=()=>{el.pause();end('stopped')};
     el.onended=()=>end('ok');el.onerror=()=>end('fail');el.ontimeupdate=arm;
-    el.src=url(n);el.defaultPlaybackRate=el.playbackRate=CONFIG.rate;
+    el.src=url(n)+q;el.defaultPlaybackRate=el.playbackRate=CONFIG.rate;
     el.preservesPitch=el.webkitPreservesPitch=true;
     go();
   });
